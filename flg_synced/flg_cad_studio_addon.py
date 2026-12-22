@@ -1,10 +1,10 @@
 bl_info = {
-    "name": "FLG-OS Smart CAD 3D Studio",
+    "name": "FLG Red Pipefitter Studio",
     "author": "FLG-OS Factory",
-    "version": (2, 4, 0),
+    "version": (2, 5, 0),
     "blender": (3, 6, 0),
-    "location": "View3D > Sidebar (N) > FLG-OS CAD",
-    "description": "Industrial Pipefitter & Cryo CAD Studio with Real BMesh Tools & Telemetry HUD",
+    "location": "View3D > Sidebar (N) > FLG Studio",
+    "description": "FLG-branded pipefitting CAD, materials, media rendering, and training foundation",
     "category": "3D View",
 }
 
@@ -12,23 +12,22 @@ import bpy, bmesh, blf, gpu, math, os, sqlite3, time, hashlib
 from gpu_extras.batch import batch_for_shader
 
 _hud_handle = None
-_telemetry = {"coolant": "-40.2°C", "rpm": "3200 RPM", "flow": "45.3 L/min", "pressure": "2.4 bar", "core": "1198°C", "safety": "PASSED"}
 
 def apply_flg_dark_cad_theme():
     prefs = bpy.context.preferences
     theme = prefs.themes[0]
     v3d = theme.view_3d
-    v3d.space.gradients.high_gradient = (0.045, 0.065, 0.088)
-    v3d.space.gradients.gradient = (0.020, 0.028, 0.038)
+    v3d.space.gradients.high_gradient = (0.09, 0.035, 0.035)
+    v3d.space.gradients.gradient = (0.025, 0.018, 0.022)
     v3d.space.gradients.background_type = 'LINEAR'
-    v3d.grid = (0.08, 0.38, 0.52, 0.35)
-    v3d.wire = (0.18, 0.72, 0.88)
-    v3d.object_active = (1.0, 0.42, 0.08)
-    v3d.object_selected = (0.12, 0.78, 0.95)
+    v3d.grid = (0.48, 0.16, 0.13, 0.35)
+    v3d.wire = (1.0, 0.24, 0.12)
+    v3d.object_active = (1.0, 0.20, 0.08)
+    v3d.object_selected = (0.92, 0.12, 0.08)
     ui = theme.user_interface
-    ui.wcol_regular.inner = (0.06, 0.09, 0.12, 0.95)
-    ui.wcol_tool.inner = (0.08, 0.14, 0.20, 0.95)
-    ui.wcol_menu_back.inner = (0.04, 0.06, 0.08, 0.98)
+    ui.wcol_regular.inner = (0.10, 0.055, 0.055, 0.95)
+    ui.wcol_tool.inner = (0.17, 0.07, 0.065, 0.95)
+    ui.wcol_menu_back.inner = (0.055, 0.025, 0.03, 0.98)
 
 def get_or_make_cad_mat(name, col, met=0.92, rough=0.24, emit=(0,0,0,1), estr=0.0, alpha=1.0):
     if name in bpy.data.materials:
@@ -67,19 +66,20 @@ def draw_flg_cad_hud():
 
     fid = 0
     blf.size(fid, 15)
-    blf.color(fid, 0.15, 0.82, 0.98, 1.0)
+    blf.color(fid, 1.0, 0.24, 0.12, 1.0)
     blf.position(fid, 18, h - 27, 0)
-    blf.draw(fid, "FLG-OS SMART CAD 3D STUDIO v2.4  |  PIPEFITTER & CRYO TELEMETRY")
+    blf.draw(fid, "FLG RED PIPEFITTER STUDIO  |  CAD + MEDIA WORKSPACE")
 
     blf.size(fid, 12)
-    blf.color(fid, 0.25, 0.95, 0.55, 1.0)
+    blf.color(fid, 1.0, 0.62, 0.18, 1.0)
     blf.position(fid, max(w - 310, 420), h - 26, 0)
-    blf.draw(fid, f"SAFETY CHECK: {_telemetry['safety']}  |  ISO 45001")
+    blf.draw(fid, "TRAINING STATUS: NOT EVALUATED")
 
     blf.color(fid, 0.88, 0.92, 0.96, 1.0)
     blf.position(fid, 18, 11, 0)
     objs = len(bpy.context.scene.objects)
-    blf.draw(fid, f"COOLANT: {_telemetry['coolant']}  |  PUMP: {_telemetry['rpm']}  |  FLOW: {_telemetry['flow']}  |  PRESSURE: {_telemetry['pressure']}  |  CORE: {_telemetry['core']}  |  CAD OBJECTS: {objs}")
+    scene = bpy.context.scene
+    blf.draw(fid, f"SCENE OBJECTS: {objs}  |  ENGINE: {scene.render.engine}  |  FRAME: {scene.frame_current}")
     gpu.state.blend_set('NONE')
 
 def _link_bmesh(name, bm, mat=None, loc=(0,0,0), rot=(0,0,0)):
@@ -142,31 +142,154 @@ class FLG_OT_BridgePipeLoops(bpy.types.Operator):
             self.report({'WARNING'}, "Select 2 edge loops in Edit Mode first")
         return {'FINISHED'}
 
+
+class FLG_OT_CreateMaterial(bpy.types.Operator):
+    bl_idname = "flg.create_studio_material"
+    bl_label = "Build FLG PBR Material"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    preset: bpy.props.EnumProperty(
+        name="Finish",
+        items=(
+            ('RED_STEEL', "FLG Red Steel", "Painted industrial steel"),
+            ('STAINLESS', "Stainless Steel", "Brushed stainless finish"),
+            ('COPPER', "Pipe Copper", "Warm copper finish"),
+            ('SAFETY_YELLOW', "Safety Yellow", "High-visibility equipment finish"),
+        ),
+        default='RED_STEEL',
+    )
+
+    def execute(self, context):
+        presets = {
+            'RED_STEEL': ("FLG_Red_Steel", (0.52, 0.035, 0.025, 1.0), 0.72, 0.3),
+            'STAINLESS': ("FLG_Stainless", (0.52, 0.58, 0.62, 1.0), 0.88, 0.24),
+            'COPPER': ("FLG_Copper", (0.62, 0.24, 0.09, 1.0), 0.82, 0.28),
+            'SAFETY_YELLOW': ("FLG_Safety_Yellow", (0.95, 0.48, 0.015, 1.0), 0.28, 0.32),
+        }
+        name, color, metallic, roughness = presets[self.preset]
+        material = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+        material.use_nodes = True
+        nodes = material.node_tree.nodes
+        links = material.node_tree.links
+        nodes.clear()
+        output = nodes.new("ShaderNodeOutputMaterial")
+        output.location = (520, 40)
+        shader = nodes.new("ShaderNodeBsdfPrincipled")
+        shader.location = (260, 40)
+        shader.inputs["Base Color"].default_value = color
+        shader.inputs["Metallic"].default_value = metallic
+        shader.inputs["Roughness"].default_value = roughness
+        noise = nodes.new("ShaderNodeTexNoise")
+        noise.location = (-500, -120)
+        noise.inputs["Scale"].default_value = 180.0
+        noise.inputs["Detail"].default_value = 2.0
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (0, -100)
+        bump.inputs["Strength"].default_value = 0.12
+        bump.inputs["Distance"].default_value = 0.025
+        links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+        links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+        material.diffuse_color = color
+        if context.active_object and context.active_object.data and hasattr(context.active_object.data, "materials"):
+            slots = context.active_object.data.materials
+            if slots:
+                slots[0] = material
+            else:
+                slots.append(material)
+        self.report({'INFO'}, f"Created {name}; assign it to any selected mesh.")
+        return {'FINISHED'}
+
+
+class FLG_OT_RenderStill(bpy.types.Operator):
+    bl_idname = "flg.render_still"
+    bl_label = "Render Training Photo"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        scene = context.scene
+        scene.render.image_settings.file_format = 'PNG'
+        scene.render.image_settings.color_mode = 'RGBA'
+        scene.render.filepath = scene.flg_still_output
+        os.makedirs(os.path.dirname(bpy.path.abspath(scene.render.filepath)) or ".", exist_ok=True)
+        bpy.ops.render.render(write_still=True)
+        return {'FINISHED'}
+
+
+class FLG_OT_RenderMovie(bpy.types.Operator):
+    bl_idname = "flg.render_movie"
+    bl_label = "Render Training Clip"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        scene = context.scene
+        scene.render.image_settings.file_format = 'FFMPEG'
+        scene.render.ffmpeg.format = 'MPEG4'
+        scene.render.ffmpeg.codec = 'H264'
+        scene.render.filepath = scene.flg_movie_output
+        os.makedirs(os.path.dirname(bpy.path.abspath(scene.render.filepath)) or ".", exist_ok=True)
+        bpy.ops.render.render(animation=True)
+        return {'FINISHED'}
+
+
 class FLG_PT_SmartCadPanel(bpy.types.Panel):
-    bl_label = "FLG-OS Smart CAD 3D Studio"
+    bl_label = "FLG Red Pipefitter Studio"
     bl_idname = "FLG_PT_smart_cad"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'FLG-OS CAD'
+    bl_category = 'FLG Studio'
     def draw(self, context):
         col = self.layout.column(align=True)
-        col.label(text="PIPEFITTER & CRYO ASSEMBLIES:")
+        col.label(text="PIPEFITTING ASSEMBLIES:")
         col.operator("flg.add_pipe_spool", icon='MOD_SCREW')
         col.operator("flg.add_cryo_reservoir", icon='META_CAPSULE')
         col.separator()
         col.label(text="REAL MESH EDITING (EDIT MODE):")
         col.operator("flg.bridge_pipe_loops", icon='MOD_BEVEL')
         col.separator()
+        col.label(text="PBR MATERIAL GENERATOR:")
+        col.operator_menu_enum("flg.create_studio_material", "preset", text="Create / Assign Finish", icon='MATERIAL')
+        col.separator()
+        col.label(text="IMAGE + MOVIE RENDERING:")
+        col.operator("flg.render_still", icon='RENDER_STILL')
+        col.prop(context.scene, "flg_still_output", text="Still path")
+        col.operator("flg.render_movie", icon='RENDER_ANIMATION')
+        col.prop(context.scene, "flg_movie_output", text="Movie path")
+        col.label(text="Set camera, scene, and frame range in Blender.")
+        col.separator()
         box = self.layout.box()
-        box.label(text="AI ASSISTANT & SAFETY CAD:")
-        box.label(text="• Optimal bend smoothness: 0.72")
-        box.label(text="• Pressure: 2.4 bar | ISO 45001 OK")
+        box.label(text="TRAINING FOUNDATION")
+        box.label(text="1. Pipe, fitting, and material identification")
+        box.label(text="2. Spool layout, offsets, and cut-length math")
+        box.label(text="3. Assembly review and measurement practice")
+        box.label(text="4. Visual documentation and job review")
+        box.label(text="Draft learning aid; not an approved course or license.")
 
-_classes = (FLG_OT_AddPipeSpool, FLG_OT_AddCryoReservoir, FLG_OT_BridgePipeLoops, FLG_PT_SmartCadPanel)
+_classes = (
+    FLG_OT_AddPipeSpool,
+    FLG_OT_AddCryoReservoir,
+    FLG_OT_BridgePipeLoops,
+    FLG_OT_CreateMaterial,
+    FLG_OT_RenderStill,
+    FLG_OT_RenderMovie,
+    FLG_PT_SmartCadPanel,
+)
 
 def register():
     global _hud_handle
     for c in _classes: bpy.utils.register_class(c)
+    bpy.types.Scene.flg_still_output = bpy.props.StringProperty(
+        name="Still Output",
+        description="Render path without an extension",
+        subtype='FILE_PATH',
+        default="//renders/FLG_Training_Still",
+    )
+    bpy.types.Scene.flg_movie_output = bpy.props.StringProperty(
+        name="Movie Output",
+        description="Render path without an extension",
+        subtype='FILE_PATH',
+        default="//renders/FLG_Training_Clip",
+    )
     apply_flg_dark_cad_theme()
     if _hud_handle is None:
         _hud_handle = bpy.types.SpaceView3D.draw_handler_add(draw_flg_cad_hud, (), 'WINDOW', 'POST_PIXEL')
@@ -177,6 +300,8 @@ def unregister():
         bpy.types.SpaceView3D.draw_handler_remove(_hud_handle, 'WINDOW')
         _hud_handle = None
     for c in reversed(_classes): bpy.utils.unregister_class(c)
+    del bpy.types.Scene.flg_movie_output
+    del bpy.types.Scene.flg_still_output
 
 if __name__ == "__main__":
     register()
